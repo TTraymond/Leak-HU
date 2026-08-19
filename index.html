@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Expresso HU Profiler - Analyse GTO & Exploitation</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a; /* Slate 900 */
+            color: #f8fafc; /* Slate 50 */
+        }
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.7); /* Slate 800 with opacity */
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .stat-card {
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .stat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+        }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+        
+        /* Checkbox styling for comparison */
+        .comp-checkbox:checked + div {
+            border-color: #3b82f6; /* blue-500 */
+            background-color: rgba(59, 130, 246, 0.1);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <header class="border-b border-slate-800 bg-slate-900/50 sticky top-0 z-10">
+        <div class="max-w-7xl mx-auto px-4 py-4 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div class="flex items-center gap-3">
+                <i class="ph-fill ph-chart-polar text-3xl text-emerald-400"></i>
+                <h1 class="text-xl font-bold tracking-tight text-white">Expresso HU Profiler</h1>
+            </div>
+            <div class="flex flex-wrap justify-center gap-2 bg-slate-800 p-1 rounded-xl">
+                <button onclick="switchTab('analyse')" id="btn-tab-analyse" class="px-4 py-2 rounded-lg font-medium text-sm transition-colors bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Analyse CSV</button>
+                <button onclick="switchTab('database')" id="btn-tab-database" class="px-4 py-2 rounded-lg font-medium text-sm transition-colors text-slate-300 hover:text-white border border-transparent">Base Joueurs</button>
+                <button onclick="switchTab('compare')" id="btn-tab-compare" class="px-4 py-2 rounded-lg font-medium text-sm transition-colors text-slate-300 hover:text-white border border-transparent flex items-center gap-1"><i class="ph ph-git-diff"></i> Comparaison</button>
+                <button onclick="switchTab('config')" id="btn-tab-config" class="px-4 py-2 rounded-lg font-medium text-sm transition-colors text-slate-300 hover:text-white border border-transparent">Config GTO</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow max-w-7xl mx-auto w-full p-4 py-8">
+        
+        <!-- CONFIG TAB -->
+        <section id="tab-config" class="hidden space-y-6">
+            <div class="glass-panel rounded-2xl p-6">
+                <div class="mb-6">
+                    <h2 class="text-2xl font-semibold flex items-center gap-2">
+                        <i class="ph ph-sliders text-emerald-400"></i>
+                        Paramétrage des Références GTO
+                    </h2>
+                    <p class="text-slate-400 text-sm mt-1">Définissez vos standards par profondeur. Ces données sont sauvegardées localement.</p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6" id="config-grid">
+                    <!-- Populated by JS -->
+                </div>
+
+                <div class="mt-6 flex justify-end items-center gap-4">
+                    <div id="save-feedback" class="hidden text-emerald-400 text-sm font-medium">Sauvegardé !</div>
+                    <button onclick="saveGTO()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2 rounded-lg font-medium transition-colors flex items-center gap-2">
+                        <i class="ph ph-floppy-disk"></i> Enregistrer
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ANALYSE TAB -->
+        <section id="tab-analyse" class="space-y-6">
+            <div class="glass-panel rounded-2xl p-6">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                    <div class="col-span-1">
+                        <label class="block text-sm font-medium text-slate-400 mb-2">Profil Adversaire</label>
+                        <input type="text" id="opp-name" placeholder="Ex: VilainReg ou Field" class="w-full bg-slate-900/80 border border-slate-700 rounded-lg p-2.5 text-slate-200 focus:border-emerald-500 focus:outline-none">
+                    </div>
+                    <div class="col-span-1">
+                        <label class="block text-sm font-medium text-slate-400 mb-2">Profondeur</label>
+                        <select id="depth-selector" class="w-full bg-slate-900/80 border border-slate-700 rounded-lg p-2.5 text-slate-200 focus:border-emerald-500 focus:outline-none appearance-none">
+                            <option value="05">0 à 5 BB (Push/Fold)</option>
+                            <option value="58">5 à 8 BB (Hyper Short)</option>
+                            <option value="812">8 à 12 BB (Shortstack)</option>
+                            <option value="12plus">12 BB et + (Deep)</option>
+                        </select>
+                    </div>
+                    <div class="col-span-1">
+                        <label class="block text-sm font-medium text-slate-400 mb-2">Fichier HM3/PT4 (CSV)</label>
+                        <label class="flex items-center justify-center w-full bg-slate-800 hover:bg-slate-700 border border-dashed border-slate-600 hover:border-emerald-500 rounded-lg p-2.5 cursor-pointer transition-colors">
+                            <i class="ph ph-upload-simple mr-2 text-xl"></i>
+                            <span id="file-name-display" class="text-sm truncate max-w-[150px]">Parcourir...</span>
+                            <input type="file" id="csv-file" accept=".csv" class="hidden" onchange="handleFileUpload(event)">
+                        </label>
+                    </div>
+                    <div class="col-span-1">
+                        <button onclick="saveProfile()" id="btn-save-profile" class="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-4 py-2.5 rounded-lg font-medium transition-colors flex justify-center items-center gap-2" disabled>
+                            <i class="ph ph-user-plus"></i> Sauvegarder Profil
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="error-display" class="hidden bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-red-400 flex items-center gap-3">
+                <i class="ph ph-warning-circle text-xl"></i><span id="error-text"></span>
+            </div>
+
+            <div id="results-dashboard" class="hidden space-y-6">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+                    <h2 class="text-xl font-bold flex items-center gap-2">
+                        <i class="ph-fill ph-target text-emerald-400"></i> <span id="display-name">Vilain</span> - <span id="display-depth"></span>
+                    </h2>
+                    <div class="text-sm text-slate-400 bg-slate-800 px-3 py-1 rounded-full border border-slate-700">
+                        Échantillon: <span id="display-hands" class="font-bold text-slate-200"></span> mains
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" id="cards-container">
+                    <!-- Cards injected by JS -->
+                </div>
+
+                <div class="bg-slate-800/80 rounded-2xl border border-slate-700 overflow-hidden shadow-lg">
+                    <div class="bg-slate-800/50 px-6 py-4 border-b border-slate-700 flex items-center gap-3">
+                        <i class="ph-fill ph-lightbulb text-2xl text-amber-400"></i>
+                        <h3 class="text-lg font-bold">Plan de Match Exploitatif</h3>
+                    </div>
+                    <div class="p-6 space-y-4" id="advice-container"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- DATABASE TAB -->
+        <section id="tab-database" class="hidden space-y-6">
+            <div class="glass-panel rounded-2xl p-6">
+                <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+                    <h2 class="text-2xl font-semibold flex items-center gap-2">
+                        <i class="ph-fill ph-database text-blue-400"></i> Base de Profils
+                    </h2>
+                    <div class="flex flex-wrap gap-2 w-full md:w-auto">
+                        <input type="text" id="search-db" placeholder="Chercher un pseudo..." onkeyup="renderDatabase()" class="flex-grow md:flex-grow-0 bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-slate-200 focus:border-blue-500 focus:outline-none">
+                        <select id="filter-depth-db" onchange="renderDatabase()" class="bg-slate-900 border border-slate-700 rounded-lg p-2 text-sm text-slate-200 focus:outline-none">
+                            <option value="all">Toutes Profondeurs</option>
+                            <option value="05">0-5 BB</option>
+                            <option value="58">5-8 BB</option>
+                            <option value="812">8-12 BB</option>
+                            <option value="12plus">12+ BB</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="overflow-x-auto rounded-xl border border-slate-700 shadow-lg">
+                    <table class="w-full text-sm text-left text-slate-300">
+                        <thead class="text-xs uppercase bg-slate-800/80 text-slate-400 border-b border-slate-700">
+                            <tr>
+                                <th scope="col" class="px-4 py-3 font-semibold">Joueur</th>
+                                <th scope="col" class="px-4 py-3 font-semibold">Profondeur</th>
+                                <th scope="col" class="px-4 py-3 font-semibold">Mains</th>
+                                <th scope="col" class="px-4 py-3 text-center font-semibold border-l border-slate-700/50">SB Shove</th>
+                                <th scope="col" class="px-4 py-3 text-center font-semibold">SB Min-Raise</th>
+                                <th scope="col" class="px-4 py-3 text-center font-semibold">SB Limp</th>
+                                <th scope="col" class="px-4 py-3 text-center font-semibold border-l border-slate-700/50">BB Fold Steal</th>
+                                <th scope="col" class="px-4 py-3 text-center font-semibold">BB 3Bet</th>
+                                <th scope="col" class="px-4 py-3 text-center font-semibold">BB Call Shove</th>
+                                <th scope="col" class="px-4 py-3 text-right font-semibold border-l border-slate-700/50">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="db-table-body" class="divide-y divide-slate-700/50">
+                            <!-- Populated by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- COMPARE TAB -->
+        <section id="tab-compare" class="hidden space-y-6">
+             <div class="glass-panel rounded-2xl p-6">
+                <div class="flex justify-between items-center mb-6">
+                    <div>
+                        <h2 class="text-2xl font-semibold flex items-center gap-2">
+                            <i class="ph-fill ph-git-diff text-purple-400"></i> Comparaison de Profils
+                        </h2>
+                        <p class="text-slate-400 text-sm mt-1">Sélectionnez jusqu'à 4 profils pour les comparer côte à côte.</p>
+                    </div>
+                    <button onclick="executeComparison()" id="btn-run-compare" class="bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg font-medium transition-colors flex items-center gap-2" disabled>
+                        <i class="ph ph-play"></i> Comparer
+                    </button>
+                </div>
+
+                <div class="mb-6 bg-slate-900/50 p-4 rounded-xl border border-slate-800">
+                    <h3 class="text-sm font-medium text-slate-300 mb-3">Sélectionnez les profils à comparer :</h3>
+                    <div id="compare-selection-grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 max-h-60 overflow-y-auto pr-2">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+             </div>
+
+             <div id="comparison-results" class="hidden">
+                 <div class="overflow-x-auto rounded-2xl border border-slate-700 bg-slate-800/40 shadow-xl backdrop-blur-sm">
+                    <table class="w-full text-sm text-left">
+                        <thead class="text-xs uppercase bg-slate-800 text-slate-400 border-b border-slate-700" id="comp-thead">
+                            <!-- Injected by JS -->
+                        </thead>
+                        <tbody id="comp-tbody" class="divide-y divide-slate-700/50 text-slate-200">
+                            <!-- Injected by JS -->
+                        </tbody>
+                    </table>
+                 </div>
+                 
+                 <div class="mt-6 glass-panel rounded-2xl p-6 border-l-4 border-purple-500">
+                     <h3 class="text-lg font-bold flex items-center gap-2 mb-3">
+                         <i class="ph-fill ph-lightbulb text-purple-400"></i> Synthèse Macro
+                     </h3>
+                     <p class="text-slate-300 text-sm leading-relaxed" id="comp-synthesis">
+                         Sélectionnez des profils pour générer une analyse comparative.
+                     </p>
+                 </div>
+             </div>
+        </section>
+
+    </main>
+
+    <script>
+        const depths = [
+            { id: "05", label: "0 à 5 BB" },
+            { id: "58", label: "5 à 8 BB" },
+            { id: "812", label: "8 à 12 BB" },
+            { id: "12plus", label: "12 BB et +" }
+        ];
+
+        // GTO Baselines (Estimated for Hyper Turbo / Expresso dynamics)
+        const defaultGTO = {
+            "05": { sbShove: 55, sbMinRaise: 0, sbLimp: 15, bbFoldSteal: 55, bb3bet: 30, bbCallShove: 45 },
+            "58": { sbShove: 44, sbMinRaise: 5, sbLimp: 25, bbFoldSteal: 65, bb3bet: 20, bbCallShove: 35 },
+            "812": { sbShove: 35, sbMinRaise: 15, sbLimp: 35, bbFoldSteal: 70, bb3bet: 18, bbCallShove: 25 },
+            "12plus": { sbShove: 25, sbMinRaise: 40, sbLimp: 40, bbFoldSteal: 72, bb3bet: 16, bbCallShove: 15 }
+        };
+
+        // Use v4 for local storage keys to ensure fresh structure if updating
+        let currentGTO = JSON.parse(localStorage.getItem('expressoGTO_v5')) || defaultGTO;
+        let playerDatabase = JSON.parse(localStorage.getItem('expressoDB_v5')) || [];
+        let currentAnalysis = null; 
+        
+        // For comparison feature
+        let selectedForComparison = [];
+
+        window.onload = () => {
+            renderConfigGrid();
+            renderDatabase();
+            renderCompareSelection();
+        };
+
+        function switchTab(tabId) {
+            ['analyse', 'config', 'database', 'compare'].forEach(id => {
+                document.getElementById(`tab-${id}`).classList.add('hidden');
+                
+                // Reset styling for all buttons
+                const btn = document.getElementById(`btn-tab-${id}`);
+                btn.className = "px-4 py-2 rounded-lg font-medium text-sm transition-colors text-slate-300 hover:text-white border border-transparent";
+            });
+            
+            document.getElementById(`tab-${tabId}`).classList.remove('hidden');
+            
+            // Apply active styling
+            const btn = document.getElementById(`btn-tab-${tabId}`);
+            let activeColor = 'emerald';
+            if (tabId === 'database') activeColor = 'blue';
+            if (tabId === 'compare') activeColor = 'purple';
+            
+            btn.className = `px-4 py-2 rounded-lg font-medium text-sm transition-colors bg-${activeColor}-500/20 text-${activeColor}-400 border border-${activeColor}-500/30 flex items-center gap-1`;
+            
+            if(tabId === 'compare') renderCompareSelection();
+        }
+
+        function renderConfigGrid() {
+            const grid = document.getElementById('config-grid');
+            grid.innerHTML = '';
+            
+            depths.forEach(d => {
+                const gto = currentGTO[d.id];
+                const html = `
+                    <div class="bg-slate-800/50 p-5 rounded-xl border border-slate-700 shadow-inner">
+                        <h3 class="text-base font-bold mb-4 text-emerald-300 border-b border-slate-700 pb-2 flex items-center justify-between">
+                            ${d.label}
+                            <span class="text-[10px] bg-slate-700 px-2 py-0.5 rounded-full text-slate-300 font-normal">GTO</span>
+                        </h3>
+                        <div class="space-y-3">
+                            ${createConfigInput(d.id, 'sbShove', 'SB Open Shove (%)', gto.sbShove)}
+                            ${createConfigInput(d.id, 'sbMinRaise', 'SB Min-Raise (%)', gto.sbMinRaise)}
+                            ${createConfigInput(d.id, 'sbLimp', 'SB Limp (%)', gto.sbLimp)}
+                            ${createConfigInput(d.id, 'bbFoldSteal', 'BB Fold vs Steal (%)', gto.bbFoldSteal)}
+                            ${createConfigInput(d.id, 'bb3bet', 'BB 3Bet (%)', gto.bb3bet)}
+                            ${createConfigInput(d.id, 'bbCallShove', 'BB Call Shove (%)', gto.bbCallShove)}
+                        </div>
+                    </div>
+                `;
+                grid.insertAdjacentHTML('beforeend', html);
+            });
+        }
+
+        function createConfigInput(depthId, statKey, label, value) {
+            return `
+                <div class="flex justify-between items-center group">
+                    <label class="text-xs text-slate-300 group-hover:text-slate-100 transition-colors cursor-pointer" for="gto-${depthId}-${statKey}">${label}</label>
+                    <input type="number" id="gto-${depthId}-${statKey}" class="w-16 bg-slate-900 border border-slate-600 rounded p-1 text-center text-sm focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none transition-all text-slate-100" value="${value}" step="0.1">
+                </div>
+            `;
+        }
+
+        function saveGTO() {
+            depths.forEach(d => {
+                ['sbShove', 'sbMinRaise', 'sbLimp', 'bbFoldSteal', 'bb3bet', 'bbCallShove'].forEach(stat => {
+                    currentGTO[d.id][stat] = parseFloat(document.getElementById(`gto-${d.id}-${stat}`).value) || 0;
+                });
+            });
+            localStorage.setItem('expressoGTO_v5', JSON.stringify(currentGTO));
+            
+            const fb = document.getElementById('save-feedback');
+            fb.classList.remove('hidden');
+            setTimeout(() => fb.classList.add('hidden'), 3000);
+            
+            if(currentAnalysis) updateDashboard(currentAnalysis);
+        }
+
+        function parseHM3Number(str) {
+            if (str === undefined || str === null || str === '' || str === 'NA') return 0;
+            const strVal = String(str);
+            // Handle European formats: remove spaces/non-breaking spaces, replace comma with dot
+            const cleanStr = strVal.replace(/%/g, '').replace(/\s/g, '').replace(/\u202F/g, '').replace(',', '.');
+            return parseFloat(cleanStr) || 0;
+        }
+
+        function cleanHeader(headerStr) {
+            // Removes quotes, trims spaces, replaces multiple spaces with single space
+            return String(headerStr).replace(/"/g, '').trim().replace(/\s+/g, ' ');
+        }
+
+        function getValueByPossibleNames(row, possibleNames) {
+             for (let name of possibleNames) {
+                 if (row[name] !== undefined) {
+                     return parseHM3Number(row[name]);
+                 }
+             }
+             return 0; 
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            document.getElementById('file-name-display').textContent = file.name;
+            hideError();
+
+            Papa.parse(file, {
+                header: true,
+                skipEmptyLines: true,
+                // Clean headers immediately upon parsing
+                transformHeader: function(h) { return cleanHeader(h); },
+                complete: function(results) { processData(results.data); },
+                error: function(err) { showError("Erreur de lecture du fichier CSV."); }
+            });
+        }
+
+        function processData(data) {
+            let sbData = null; 
+            let bbData = null; 
+            let totalHands = 0;
+
+            data.forEach(row => {
+                const pos = row['Position'] || row['Pos'];
+                if (pos === 'SB') sbData = row;
+                if (pos === 'BB') bbData = row;
+                
+                let hands = getValueByPossibleNames(row, ['Total Hands', 'Hands', 'Mains']);
+                if (hands > totalHands) totalHands = hands;
+            });
+
+            if (!sbData && !bbData) return showError("Impossible de trouver les lignes SB et BB. Vérifiez que votre rapport est groupé par Position.");
+
+            // HM3 Exports often have values as decimals (0.45) rather than percentages (45), so we multiply by 100
+            // Extensive alias checking for different tracker localizations
+            const sbShoveVal = sbData ? getValueByPossibleNames(sbData, ['Open Shove', 'Shove', 'UOP PFR Shove']) : 0;
+            const sbRfiVal = sbData ? getValueByPossibleNames(sbData, ['Raise First In', 'RFI', 'UOP PFR', 'Open Raise']) : 0;
+            
+            // Note: Removed the generic *100 here to handle cases where users export already formatted percentages.
+            // We'll normalize to percentage format. If the number is < 1, assume it's a decimal (e.g. 0.45 -> 45%).
+            // Exception: If the user genuinely has a 0.5% stat, this logic fails, but in HU hyper, stats are rarely < 1%.
+            const normalize = (val) => (val > 0 && val <= 1.0) ? val * 100 : val;
+
+            const sbShovePct = normalize(sbShoveVal);
+            const sbRfiPct = normalize(sbRfiVal);
+            let sbMinRaisePct = sbRfiPct - sbShovePct;
+            if (sbMinRaisePct < 0) sbMinRaisePct = 0;
+
+            currentAnalysis = {
+                hands: totalHands,
+                sbShove: sbShovePct, 
+                sbMinRaise: sbMinRaisePct, 
+                sbLimp: sbData ? normalize(getValueByPossibleNames(sbData, ['Limp', 'SB Limp'])) : 0,
+                
+                bbFoldSteal: bbData ? normalize(getValueByPossibleNames(bbData, ['BB Fold to SB Steal', 'Fold to Steal', 'BB Fold vs Steal', 'Fold vs Steal', 'Fold to Steal Shove'])) : 0,
+                bb3bet: bbData ? normalize(getValueByPossibleNames(bbData, ['3Bet', 'BB 3Bet', '3Bet%', 'BB 3Bet vs SB'])) : 0,
+                bbCallShove: bbData ? normalize(getValueByPossibleNames(bbData, ['Call vs Open AI Pf', 'Call Open AI Pf', 'Call vs Shove', 'Call Steal', 'Call Shove', 'BB Call vs SB Steal', 'BB Call Steal', 'Call vs Steal', 'BB Defend vs Steal'])) : 0
+            };
+
+            document.getElementById('btn-save-profile').disabled = false;
+            updateDashboard(currentAnalysis);
+        }
+
+        function updateDashboard(stats) {
+            const depth = document.getElementById('depth-selector').value;
+            const oppName = document.getElementById('opp-name').value || "Vilain";
+            const gto = currentGTO[depth];
+            const depthObj = depths.find(d => d.id === depth);
+
+            document.getElementById('display-name').textContent = oppName;
+            document.getElementById('display-depth').textContent = depthObj.label;
+            document.getElementById('display-hands').textContent = stats.hands;
+
+            const container = document.getElementById('cards-container');
+            container.innerHTML = '';
+
+            container.insertAdjacentHTML('beforeend', createStatCard('SB Open Shove', stats.sbShove, gto.sbShove, 'SB'));
+            container.insertAdjacentHTML('beforeend', createStatCard('SB Min-Raise', stats.sbMinRaise, gto.sbMinRaise, 'SB'));
+            container.insertAdjacentHTML('beforeend', createStatCard('SB Limp', stats.sbLimp, gto.sbLimp, 'SB'));
+            container.insertAdjacentHTML('beforeend', createStatCard('BB Fold vs Steal', stats.bbFoldSteal, gto.bbFoldSteal, 'BB'));
+            container.insertAdjacentHTML('beforeend', createStatCard('BB 3Bet', stats.bb3bet, gto.bb3bet, 'BB'));
+            container.insertAdjacentHTML('beforeend', createStatCard('BB Call Shove', stats.bbCallShove, gto.bbCallShove, 'BB'));
+
+            generateAdvice(
+                stats.sbShove - gto.sbShove, 
+                stats.sbMinRaise - gto.sbMinRaise,
+                stats.sbLimp - gto.sbLimp, 
+                stats.bbFoldSteal - gto.bbFoldSteal, 
+                stats.bb3bet - gto.bb3bet,
+                stats.bbCallShove - gto.bbCallShove,
+                oppName,
+                depth
+            );
+            document.getElementById('results-dashboard').classList.remove('hidden');
+        }
+
+        function createStatCard(title, vilainVal, gtoVal, posLabel) {
+            const delta = vilainVal - gtoVal;
+            const sign = delta > 0 ? '+' : '';
+            let borderClass = "border-slate-700";
+            let deltaColor = "text-slate-400";
+            let bgHighlight = "";
+
+            // Thresholds for highlights
+            if (Math.abs(delta) >= 5) {
+                if (title.includes('Fold')) {
+                    // Overfolding is green for us (exploitable), underfolding is red
+                    borderClass = delta > 0 ? "border-emerald-500" : "border-rose-500";
+                    deltaColor = delta > 0 ? "text-emerald-400 font-bold" : "text-rose-400 font-bold";
+                    if(Math.abs(delta) >= 10) bgHighlight = delta > 0 ? "bg-emerald-500/5" : "bg-rose-500/5";
+                } else {
+                    // Standard logic: Too much = blue/cyan, Too little = red/orange
+                    borderClass = delta > 0 ? "border-sky-500" : "border-amber-500";
+                    deltaColor = delta > 0 ? "text-sky-400 font-bold" : "text-amber-400 font-bold";
+                    if(Math.abs(delta) >= 10) bgHighlight = delta > 0 ? "bg-sky-500/5" : "bg-amber-500/5";
+                }
+            }
+
+            return `
+                <div class="stat-card glass-panel rounded-xl p-4 border-t-4 ${borderClass} ${bgHighlight} relative overflow-hidden">
+                    <div class="absolute -right-2 -top-2 text-6xl font-black text-slate-800/30 opacity-50 z-0 pointer-events-none">${posLabel}</div>
+                    <div class="relative z-10">
+                        <h3 class="text-sm font-bold text-slate-300 mb-3 truncate pr-4" title="${title}">${title}</h3>
+                        <div class="flex justify-between items-end mb-3">
+                            <div>
+                                <div class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-0.5">Vilain</div>
+                                <div class="text-2xl font-black text-white leading-none">${vilainVal.toFixed(1)}<span class="text-sm text-slate-400">%</span></div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-0.5">GTO</div>
+                                <div class="text-lg font-bold text-slate-400 leading-none">${gtoVal.toFixed(1)}<span class="text-xs text-slate-500">%</span></div>
+                            </div>
+                        </div>
+                        <div class="bg-slate-900/80 rounded-lg p-2 text-xs flex justify-between items-center font-medium border border-slate-700/50">
+                            <span class="text-slate-400">Écart GTO</span>
+                            <span class="${deltaColor} px-1.5 py-0.5 rounded-md bg-slate-800">${sign}${delta.toFixed(1)}%</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function generateAdvice(dShove, dMinRaise, dLimp, dFold, d3bet, dCallShove, oppName, depthId) {
+            const container = document.getElementById('advice-container');
+            container.innerHTML = ''; 
+            let advices = [];
+
+            const isDeep = depthId === '12plus';
+            const isPushFold = depthId === '05' || depthId === '58';
+
+            // --- SB Analysis ---
+            if (dShove > 6) advices.push(formatAdvice("ph-sword", "text-sky-400", `${oppName} Push trop large`, `Il open-shove ${dShove.toFixed(1)}% de plus que la GTO. <strong>Exploit:</strong> Élargissez mathématiquement votre range de Call en BB avec des mains à équité moyenne (Kx, Ax faibles, Qx suités dominés).`));
+            else if (dShove < -6) advices.push(formatAdvice("ph-shield", "text-rose-400", `${oppName} est trop Nit en Shove`, `Son range de push est resserré (${Math.abs(dShove).toFixed(1)}% sous la GTO). <strong>Exploit:</strong> Fold-équité réduite. Resserrez fortement votre range de Call en BB, ne payez qu'avec le top de votre range.`));
+
+            if (isPushFold && dMinRaise > 5) advices.push(formatAdvice("ph-warning-circle", "text-purple-400", `${oppName} Min-Raise de manière anormale en Shortstack`, `Il min-raise à une profondeur où le GTO préconise Push/Limp. C'est souvent polarisé (Monstres pour induire, ou poubelles absolues). <strong>Exploit:</strong> S'il fold beaucoup aux 3Bet, 3Bet-shovez agressivement en bluff. Sinon, over-foldez.`));
+            else if (!isPushFold && dMinRaise > 8) advices.push(formatAdvice("ph-arrow-up-right", "text-blue-400", `${oppName} Min-Raise excessivement`, `Il ouvre trop par min-raise. <strong>Exploit:</strong> Défendez agressivement votre BB (Call large) et augmentez vos fréquences de 3Bet light s'il a un taux de fold décent.`));
+
+            if (dLimp > 8) advices.push(formatAdvice("ph-target", "text-amber-400", `${oppName} Limp excessivement au BTN`, `Profil potentiellement weak/passif. <strong>Exploit:</strong> Isolez-le (Iso-Raise ou Iso-Shove) avec une fréquence élevée depuis la BB pour punir les limp/folds.`));
+
+            // --- BB Analysis ---
+            if (dFold > 6) advices.push(formatAdvice("ph-arrow-fat-up", "text-emerald-400", `${oppName} Overfold en BB`, `Son taux de fold est trop élevé (${dFold.toFixed(1)}% au dessus de GTO). <strong>Exploit:</strong> Élargissez drastiquement votre range d'Open Shove et de Min-Raise. Attaquez avec tout le bottom de votre range.`));
+            else if (dFold < -6) advices.push(formatAdvice("ph-wall", "text-rose-400", `${oppName} Call trop (Calling Station)`, `Il lâche très peu sa blinde. <strong>Exploit:</strong> Supprimez vos bluffs préflop. Augmentez la valeur de vos pushs et privilégiez le limp avec vos poubelles pour voir un flop pas cher.`));
+
+            if (dCallShove > 6) advices.push(formatAdvice("ph-magnet", "text-orange-400", `${oppName} Call trop les Shoves`, `Il paie vos tapis trop light (${dCallShove.toFixed(1)}% de trop). <strong>Exploit:</strong> Réduisez vos shoves en bluff. Shovez plus de mains en value pure pour extraire un maximum de ses calls marginaux.`));
+            else if (dCallShove < -6) advices.push(formatAdvice("ph-ghost", "text-emerald-400", `${oppName} Fold trop sur les Shoves`, `Il ne paie qu'avec d'excellentes mains. <strong>Exploit:</strong> Abusez de l'Open-Shove en SB. Vous imprimez de l'EV grâce à la fold équité massive générée.`));
+
+            if (d3bet > 6 && !isPushFold) advices.push(formatAdvice("ph-fire", "text-red-500", `${oppName} 3Bet très agressivement`, `Taux de 3Bet élevé. <strong>Exploit:</strong> Réduisez vos ouvertures min-raise faibles (ou transformez-les en limp). Préparez-vous à 4Bet shove light ou à call 3Bet en position avec des mains qui jouent bien.`));
+
+            if (advices.length === 0) advices.push(formatAdvice("ph-check-circle", "text-slate-400", "Profil Solide / Standard", `Les stats de ${oppName} sont équilibrées et proches de la GTO. Cherchez l'exploitation sur le jeu postflop, les sizings tells ou les timings.`));
+
+            container.innerHTML = advices.join('');
+        }
+
+        function formatAdvice(icon, colorClass, title, desc) {
+            // Extrait la couleur de base (ex: 'blue' de 'text-blue-400')
+            const baseColorMatch = colorClass.match(/text-([a-z]+)-\d+/);
+            const baseColor = baseColorMatch ? baseColorMatch[1] : 'slate'; 
+            
+            return `
+                <div class="flex items-start gap-4 p-4 rounded-xl border border-${baseColor}-500/30 bg-${baseColor}-500/5 shadow-sm transition-all hover:bg-${baseColor}-500/10">
+                    <div class="p-2.5 rounded-lg bg-slate-900/80 shrink-0 border border-${baseColor}-500/20 shadow-inner">
+                        <i class="ph-fill ${icon} text-2xl ${colorClass}"></i>
+                    </div>
+                    <div>
+                        <h4 class="text-base font-bold text-slate-100 mb-1 tracking-wide">${title}</h4>
+                        <p class="text-sm text-slate-300 leading-relaxed">${desc}</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        function saveProfile() {
+            if (!currentAnalysis) return;
+            const oppName = document.getElementById('opp-name').value;
+            const depth = document.getElementById('depth-selector').value;
+            
+            if (!oppName) {
+                showError("Veuillez entrer un Pseudo (Profil Adversaire) avant de sauvegarder.");
+                return;
+            }
+
+            const newEntry = {
+                id: Date.now(),
+                date: new Date().toLocaleDateString('fr-FR'),
+                name: oppName,
+                depthId: depth,
+                depthLabel: depths.find(d=>d.id===depth).label,
+                stats: currentAnalysis
+            };
+
+            playerDatabase.push(newEntry);
+            localStorage.setItem('expressoDB_v5', JSON.stringify(playerDatabase));
+            
+            const btn = document.getElementById('btn-save-profile');
+            const originalHtml = btn.innerHTML;
+            btn.innerHTML = `<i class="ph-fill ph-check-circle"></i> Ajouté!`;
+            btn.classList.replace('bg-blue-600', 'bg-emerald-600');
+            setTimeout(() => {
+                btn.innerHTML = originalHtml;
+                btn.classList.replace('bg-emerald-600', 'bg-blue-600');
+            }, 2000);
+
+            renderDatabase();
+            if(!document.getElementById('tab-compare').classList.contains('hidden')) renderCompareSelection();
+        }
+
+        function loadProfileToAnalysis(id) {
+            const profile = playerDatabase.find(p => p.id === id);
+            if (!profile) return;
+
+            // Load into Analysis Tab
+            document.getElementById('opp-name').value = profile.name;
+            document.getElementById('depth-selector').value = profile.depthId;
+            document.getElementById('file-name-display').textContent = `Profil chargé : ${profile.name}`;
+            
+            currentAnalysis = profile.stats;
+            document.getElementById('btn-save-profile').disabled = false;
+            
+            updateDashboard(currentAnalysis);
+            switchTab('analyse');
+        }
+
+        function renderDatabase() {
+            const tbody = document.getElementById('db-table-body');
+            const searchTerm = document.getElementById('search-db').value.toLowerCase();
+            const filterDepth = document.getElementById('filter-depth-db').value;
+            tbody.innerHTML = '';
+
+            let filtered = playerDatabase.filter(p => {
+                const matchName = p.name.toLowerCase().includes(searchTerm);
+                const matchDepth = filterDepth === 'all' || p.depthId === filterDepth;
+                return matchName && matchDepth;
+            });
+
+            filtered.sort((a,b) => b.id - a.id);
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="px-4 py-8 text-center text-slate-500 italic">Aucun profil trouvé. Modifiez vos filtres ou importez un CSV.</td></tr>`;
+                return;
+            }
+
+            filtered.forEach(p => {
+                const s = p.stats;
+                const html = `
+                    <tr class="border-b border-slate-700/30 hover:bg-slate-800/60 transition-colors group">
+                        <td class="px-4 py-3 font-semibold text-white">${p.name}</td>
+                        <td class="px-4 py-3"><span class="bg-slate-700/50 border border-slate-600 px-2.5 py-1 rounded-md text-xs font-medium">${p.depthLabel}</span></td>
+                        <td class="px-4 py-3 text-slate-400">${s.hands}</td>
+                        <td class="px-4 py-3 text-center border-l border-slate-700/50">${s.sbShove.toFixed(1)}%</td>
+                        <td class="px-4 py-3 text-center">${s.sbMinRaise.toFixed(1)}%</td>
+                        <td class="px-4 py-3 text-center">${s.sbLimp.toFixed(1)}%</td>
+                        <td class="px-4 py-3 text-center border-l border-slate-700/50">${s.bbFoldSteal.toFixed(1)}%</td>
+                        <td class="px-4 py-3 text-center">${s.bb3bet.toFixed(1)}%</td>
+                        <td class="px-4 py-3 text-center">${s.bbCallShove.toFixed(1)}%</td>
+                        <td class="px-4 py-3 text-right border-l border-slate-700/50">
+                            <div class="opacity-0 group-hover:opacity-100 transition-opacity flex justify-end gap-1">
+                                <button onclick="loadProfileToAnalysis(${p.id})" class="bg-blue-500/20 hover:bg-blue-500/40 text-blue-400 p-1.5 rounded transition-colors" title="Charger dans l'Analyseur">
+                                    <i class="ph-bold ph-upload-simple"></i>
+                                </button>
+                                <button onclick="deleteProfile(${p.id})" class="bg-rose-500/20 hover:bg-rose-500/40 text-rose-400 p-1.5 rounded transition-colors" title="Supprimer de la base">
+                                    <i class="ph-bold ph-trash"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+                tbody.insertAdjacentHTML('beforeend', html);
+            });
+        }
+
+        function deleteProfile(id) {
+            if(confirm("Êtes-vous sûr de vouloir supprimer ce profil ?")) {
+                playerDatabase = playerDatabase.filter(p => p.id !== id);
+                localStorage.setItem('expressoDB_v5', JSON.stringify(playerDatabase));
+                
+                // Remove from comparison selection if it was there
+                selectedForComparison = selectedForComparison.filter(compId => compId !== id);
+                
+                renderDatabase();
+                if(!document.getElementById('tab-compare').classList.contains('hidden')) renderCompareSelection();
+            }
+        }
+
+        function showError(msg) {
+            document.getElementById('error-text').textContent = msg;
+            document.getElementById('error-display').classList.remove('hidden');
+            // document.getElementById('results-dashboard').classList.add('hidden'); // Optional: keep old results visible
+        }
+        function hideError() {
+            document.getElementById('error-display').classList.add('hidden');
+        }
+
+        function renderCompareSelection() {
+            const grid = document.getElementById('compare-selection-grid');
+            grid.innerHTML = '';
+            
+            const btnRun = document.getElementById('btn-run-compare');
+            
+            if (playerDatabase.length === 0) {
+                grid.innerHTML = `<div class="col-span-full text-sm text-slate-500 italic py-4">Votre base de données est vide. Analysez et sauvegardez d'abord des profils.</div>`;
+                btnRun.disabled = true;
+                return;
+            }
+
+            // Sort by depth then name for easier selection
+            const sortedDB = [...playerDatabase].sort((a,b) => {
+                if(a.depthId !== b.depthId) return a.depthId.localeCompare(b.depthId);
+                return a.name.localeCompare(b.name);
+            });
+
+            sortedDB.forEach(p => {
+                const isChecked = selectedForComparison.includes(p.id) ? 'checked' : '';
+                const html = `
+                    <label class="relative cursor-pointer group">
+                        <input type="checkbox" class="comp-checkbox sr-only" value="${p.id}" onchange="toggleCompareSelection(this)" ${isChecked}>
+                        <div class="border border-slate-700 bg-slate-800/80 rounded-lg p-3 transition-all group-hover:border-blue-500/50">
+                            <div class="font-bold text-sm text-white truncate" title="${p.name}">${p.name}</div>
+                            <div class="text-xs text-slate-400 mt-1 flex justify-between">
+                                <span>${p.depthLabel}</span>
+                                <span>${p.stats.hands} h</span>
+                            </div>
+                        </div>
+                    </label>
+                `;
+                grid.insertAdjacentHTML('beforeend', html);
+            });
+            
+            updateCompareButtonState();
+        }
+
+        function toggleCompareSelection(checkbox) {
+            const id = parseInt(checkbox.value);
+            if (checkbox.checked) {
+                if (selectedForComparison.length >= 4) {
+                    checkbox.checked = false;
+                    alert("Vous ne pouvez comparer que 4 profils maximum en même temps.");
+                    return;
+                }
+                selectedForComparison.push(id);
+            } else {
+                selectedForComparison = selectedForComparison.filter(item => item !== id);
+            }
+            updateCompareButtonState();
+        }
+
+        function updateCompareButtonState() {
+            const btn = document.getElementById('btn-run-compare');
+            btn.disabled = selectedForComparison.length < 1;
+            
+            if (selectedForComparison.length > 0) {
+                document.getElementById('comparison-results').classList.add('hidden'); // Hide old results until button clicked
+            }
+        }
+
+        function executeComparison() {
+            if (selectedForComparison.length === 0) return;
+            
+            const profiles = selectedForComparison.map(id => playerDatabase.find(p => p.id === id)).filter(Boolean);
+            
+            // Build Table Header
+            const thead = document.getElementById('comp-thead');
+            let headerHtml = `<tr><th class="px-4 py-3 w-1/5 bg-slate-900/80">Statistique</th>`;
+            profiles.forEach(p => {
+                headerHtml += `
+                    <th class="px-4 py-3 text-center border-l border-slate-700">
+                        <div class="font-bold text-white text-sm truncate" title="${p.name}">${p.name}</div>
+                        <div class="text-[10px] font-normal text-blue-300 mt-0.5">${p.depthLabel}</div>
+                    </th>
+                `;
+            });
+            headerHtml += `</tr>`;
+            thead.innerHTML = headerHtml;
+
+            // Build Table Body
+            const tbody = document.getElementById('comp-tbody');
+            tbody.innerHTML = '';
+            
+            const statsToCompare = [
+                { key: 'sbShove', label: 'SB Open Shove' },
+                { key: 'sbMinRaise', label: 'SB Min-Raise' },
+                { key: 'sbLimp', label: 'SB Limp' },
+                { key: 'bbFoldSteal', label: 'BB Fold vs Steal' },
+                { key: 'bb3bet', label: 'BB 3Bet' },
+                { key: 'bbCallShove', label: 'BB Call Shove' }
+            ];
+
+            statsToCompare.forEach((stat, index) => {
+                const bgClass = index % 2 === 0 ? 'bg-slate-800/20' : 'bg-transparent';
+                let rowHtml = `<tr class="${bgClass} hover:bg-slate-800/60 transition-colors"><td class="px-4 py-3 font-medium text-slate-300">${stat.label}</td>`;
+                
+                profiles.forEach(p => {
+                    const val = p.stats[stat.key];
+                    const gtoVal = currentGTO[p.depthId][stat.key];
+                    const delta = val - gtoVal;
+                    
+                    // Determine color coding based on deviation
+                    let colorClass = "text-slate-300";
+                    if (Math.abs(delta) >= 5) {
+                        if (stat.key.includes('Fold')) {
+                            colorClass = delta > 0 ? "text-emerald-400 font-bold" : "text-rose-400 font-bold";
+                        } else {
+                            colorClass = delta > 0 ? "text-sky-400 font-bold" : "text-amber-400 font-bold";
+                        }
+                    }
+
+                    rowHtml += `
+                        <td class="px-4 py-3 text-center border-l border-slate-700/50">
+                            <div class="text-lg ${colorClass} leading-none">${val.toFixed(1)}%</div>
+                            <div class="text-[10px] text-slate-500 mt-1" title="Écart avec la GTO de cette profondeur">GTO: ${delta > 0 ? '+' : ''}${delta.toFixed(1)}%</div>
+                        </td>
+                    `;
+                });
+                rowHtml += `</tr>`;
+                tbody.insertAdjacentHTML('beforeend', rowHtml);
+            });
+
+            // Generate Synthesis Text
+            generateComparisonSynthesis(profiles);
+
+            document.getElementById('comparison-results').classList.remove('hidden');
+        }
+
+        function generateComparisonSynthesis(profiles) {
+            const container = document.getElementById('comp-synthesis');
+            
+            // Check if we are comparing the SAME player at DIFFERENT depths
+            const isSamePlayer = profiles.every(p => p.name === profiles[0].name) && profiles.length > 1;
+            
+            // Check if we are comparing DIFFERENT players at the SAME depth
+            const isSameDepth = profiles.every(p => p.depthId === profiles[0].depthId) && profiles.length > 1;
+
+            let synthesisHtml = "";
+
+            if (isSamePlayer) {
+                const name = profiles[0].name;
+                synthesisHtml += `<strong class="text-white">Analyse d'évolution pour ${name} :</strong><br>`;
+                
+                // Look for consistent leaks across all depths
+                const consistentOverfolder = profiles.every(p => (p.stats.bbFoldSteal - currentGTO[p.depthId].bbFoldSteal) > 5);
+                const consistentCaller = profiles.every(p => (p.stats.bbCallShove - currentGTO[p.depthId].bbCallShove) > 5);
+                
+                if (consistentOverfolder) synthesisHtml += `- Ce joueur overfold systématiquement sa Big Blind peu importe la profondeur. Ouvrez/Shovez 100% au BTN en exploit.<br>`;
+                if (consistentCaller) synthesisHtml += `- Ce joueur est une calling station invétérée sur vos tapis à toutes les profondeurs. Réduisez à zéro vos shoves lights.<br>`;
+                if (!consistentOverfolder && !consistentCaller) synthesisHtml += `- Le joueur adapte ses ranges selon la profondeur. Observez le tableau ci-dessus pour déceler des failles spécifiques à chaque niveau de blindes.<br>`;
+
+            } else if (isSameDepth) {
+                const depthLabel = profiles[0].depthLabel;
+                synthesisHtml += `<strong class="text-white">Analyse de Field (Profondeur ${depthLabel}) :</strong><br>`;
+                
+                // Calculate averages
+                let avgFold = 0; let avgCallShove = 0;
+                profiles.forEach(p => { avgFold += p.stats.bbFoldSteal; avgCallShove += p.stats.bbCallShove; });
+                avgFold /= profiles.length; avgCallShove /= profiles.length;
+                
+                const gtoFold = currentGTO[profiles[0].depthId].bbFoldSteal;
+                const gtoCallShove = currentGTO[profiles[0].depthId].bbCallShove;
+
+                if (avgFold > gtoFold + 5) synthesisHtml += `- Tendance générale : Le field sélectionné <strong>overfold</strong> en BB (${avgFold.toFixed(1)}% en moyenne). La stratégie optimale contre cet échantillon est d'élargir massivement vos vols.<br>`;
+                if (avgCallShove > gtoCallShove + 5) synthesisHtml += `- Tendance générale : Le field sélectionné <strong>paie trop large</strong> vos shoves. Ajustez votre range de push vers plus de value.<br>`;
+                
+                synthesisHtml += `- Note : Basez votre stratégie par défaut sur ces tendances macro, puis affinez dès que vous avez des reads spécifiques sur un vilain.`;
+
+            } else {
+                synthesisHtml += "Vous comparez des profils hétérogènes (adversaires différents à des profondeurs différentes). Utilisez les codes couleurs du tableau pour repérer les déviations majeures de chaque entrée indépendamment.";
+            }
+
+            container.innerHTML = synthesisHtml;
+        }
+
+    </script>
+</body>
+</html>
